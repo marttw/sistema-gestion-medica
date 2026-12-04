@@ -43,3 +43,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# AI assistant skills installed locally (personal tooling, not project code).
+# Only .claude/skills/: project-level Claude Code settings may be versioned.
+/.agents/
+/.windsurf/
+/.claude/skills/
+/skills-lock.json

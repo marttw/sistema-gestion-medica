@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Prisma } from "@/generated/prisma/client";
 
-const { findMany, findFirst, findUnique, create, updateMany } = vi.hoisted(() => ({
+const { findMany, findFirst, findUnique, create, updateMany, count } = vi.hoisted(() => ({
   findMany: vi.fn(),
+  count: vi.fn(),
   findUnique: vi.fn(),
   findFirst: vi.fn(),
   create: vi.fn(),
@@ -11,7 +12,13 @@ const { findMany, findFirst, findUnique, create, updateMany } = vi.hoisted(() =>
 }));
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db", () => ({ db: { patient: { findMany, findFirst, findUnique, create, updateMany } } }));
+vi.mock("@/lib/db", () => ({
+  db: {
+    patient: { findMany, findFirst, findUnique, create, updateMany, count },
+    // Array form: runs the given queries together and returns their results.
+    $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+  },
+}));
 
 import {
   DuplicateDocumentNumberError,
@@ -41,7 +48,7 @@ describe("insertPatient", () => {
 
     await expect(insertPatient("doctor-ana", patientData)).resolves.toEqual({ id: "p1" });
     expect(create).toHaveBeenCalledWith({
-      data: { ...patientData, doctorId: "doctor-ana" },
+      data: { ...patientData, searchText: "lucia fernandez", doctorId: "doctor-ana" },
       select: { id: true },
     });
   });
@@ -72,35 +79,70 @@ afterEach(() => {
 });
 
 describe("findPatientsByDoctor", () => {
-  it("lists the doctor's active patients, ordered by last name, then first name", async () => {
+  const firstPage = { skip: 0, take: 10 };
+  const list = (filter: { status: "active" | "inactive"; terms: string[] }, page = firstPage) => {
     findMany.mockResolvedValue([]);
+    count.mockResolvedValue(0);
+    return findPatientsByDoctor("doctor-ana", filter, page);
+  };
 
-    await findPatientsByDoctor("doctor-ana", "active");
+  it("lists one page of the doctor's active patients in a deterministic order", async () => {
+    await list({ status: "active", terms: [] });
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { doctorId: "doctor-ana", deactivatedAt: null },
-        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        // id breaks ties, so equal names never swap places between pages.
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
+        skip: 0,
+        take: 10,
       }),
     );
   });
 
   it("lists the doctor's inactive patients", async () => {
-    findMany.mockResolvedValue([]);
+    await list({ status: "inactive", terms: [] });
 
-    await findPatientsByDoctor("doctor-ana", "inactive");
-
-    expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { doctorId: "doctor-ana", deactivatedAt: { not: null } },
-      }),
-    );
+    expect(findMany.mock.calls[0][0].where).toEqual({
+      doctorId: "doctor-ana",
+      deactivatedAt: { not: null },
+    });
   });
 
-  it("selects only the list fields (never the doctor or timestamps)", async () => {
-    findMany.mockResolvedValue([]);
+  it("combines the status filter and the search", async () => {
+    await list({ status: "inactive", terms: ["gomez"] });
 
-    await findPatientsByDoctor("doctor-ana", "active");
+    expect(findMany.mock.calls[0][0].where).toEqual({
+      doctorId: "doctor-ana",
+      deactivatedAt: { not: null },
+      AND: [{ OR: [{ searchText: { contains: "gomez" } }] }],
+    });
+  });
+
+  it("always restricts the search to the doctor (data isolation)", async () => {
+    await list({ status: "active", terms: ["30111", "lucia"] });
+
+    expect(findMany.mock.calls[0][0].where.doctorId).toBe("doctor-ana");
+    expect(count.mock.calls[0][0].where.doctorId).toBe("doctor-ana");
+  });
+
+  it("counts with the same filters as the page, and returns both", async () => {
+    findMany.mockResolvedValue([{ id: "p11" }]);
+    count.mockResolvedValue(11);
+
+    const result = await findPatientsByDoctor(
+      "doctor-ana",
+      { status: "active", terms: ["gomez"] },
+      { skip: 10, take: 10 },
+    );
+
+    expect(result).toEqual({ patients: [{ id: "p11" }], total: 11 });
+    expect(count).toHaveBeenCalledWith({ where: findMany.mock.calls[0][0].where });
+    expect(findMany.mock.calls[0][0]).toMatchObject({ skip: 10, take: 10 });
+  });
+
+  it("selects only the list fields (never the doctor, timestamps or searchText)", async () => {
+    await list({ status: "active", terms: [] });
 
     const { select } = findMany.mock.calls[0][0];
     expect(Object.keys(select).sort()).toEqual([
@@ -140,8 +182,10 @@ describe("findPatientForDoctor", () => {
     findFirst.mockResolvedValue(null);
     findMany.mockResolvedValue([]);
 
+    count.mockResolvedValue(0);
+
     await findPatientForDoctor("doctor-ana", patientId);
-    await findPatientsByDoctor("doctor-ana", "active");
+    await findPatientsByDoctor("doctor-ana", { status: "active", terms: [] }, { skip: 0, take: 10 });
 
     expect(findFirst.mock.calls[0][0].select).toEqual({
       ...findMany.mock.calls[0][0].select,
@@ -161,7 +205,7 @@ describe("updatePatientForDoctor", () => {
     await expect(updatePatientForDoctor("doctor-ana", patientId, patientData)).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: patientId, doctorId: "doctor-ana", deactivatedAt: null },
-      data: patientData,
+      data: { ...patientData, searchText: "lucia fernandez" },
     });
   });
 

@@ -106,6 +106,10 @@ model Patient {
   insuranceNumber String?
   // Soft delete: when the patient was deactivated. null = active.
   deactivatedAt   DateTime?
+  // Search helper: "first last" in lowercase and without accents, so "gomez"
+  // finds "Gómez". Written by the repository on every create/update (see
+  // src/features/patients/search.ts); never shown or edited directly.
+  searchText      String    @default("")
   doctorId        String
   // Restrict: a doctor with patients cannot be deleted by accident.
   doctor          User      @relation(fields: [doctorId], references: [id], onDelete: Restrict)

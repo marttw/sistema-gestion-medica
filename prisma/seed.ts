@@ -4,6 +4,7 @@
 import "dotenv/config";
 
 import { normalizePhone } from "@/features/patients/phone";
+import { buildSearchText } from "@/features/patients/search";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 
@@ -40,6 +41,15 @@ const DOCTORS: SeedDoctor[] = [
       { firstName: "Diego", lastName: "Sánchez", documentNumber: "33222111", birthDate: "1987-07-21", phone: "+54 9 11 5555-0106" },
       { firstName: "Camila", lastName: "Díaz", documentNumber: "38444333", birthDate: "1994-03-05", phone: "+54 9 11 5555-0107", email: "camila.diaz@example.com", healthInsurance: "IOMA", insuranceNumber: "2038444333" },
       { firstName: "Tomás", lastName: "Álvarez", documentNumber: "52111000", birthDate: "2012-10-18", phone: "+54 9 11 5555-0108", healthInsurance: "OSDE", insuranceNumber: "61234567899" },
+      // More patients so the list has two pages (10 per page). Accents test the
+      // accent-insensitive search; the two "Gómez, Juan" (same name, different
+      // DNI) test the tie-break by id that keeps the order stable across pages.
+      { firstName: "Carla", lastName: "Núñez", documentNumber: "39555111", birthDate: "1996-07-19", phone: "+54 9 11 5555-0110", healthInsurance: "OSDE", insuranceNumber: "61234567810" },
+      { firstName: "Federico", lastName: "Agüero", documentNumber: "31777222", birthDate: "1985-01-30", email: "federico.aguero@example.com" },
+      { firstName: "Juan", lastName: "Gómez", documentNumber: "27888333", birthDate: "1979-09-09", phone: "+54 9 11 5555-0112", healthInsurance: "PAMI", insuranceNumber: "150987654300" },
+      { firstName: "Juan", lastName: "Gómez", documentNumber: "44999444", birthDate: "2002-03-15", email: "juan.gomez@example.com" },
+      { firstName: "María José", lastName: "Peralta", documentNumber: "36111555", birthDate: "1991-11-23", phone: "+54 9 11 5555-0114", healthInsurance: "Galeno", insuranceNumber: "GA-112233" },
+      { firstName: "Gustavo", lastName: "Ibáñez", documentNumber: "22333666", birthDate: "1970-06-06", phone: "+54 9 11 5555-0115" },
       // Inactive: shows the "Inactivos" filter and reactivation.
       { firstName: "Ricardo", lastName: "Benítez", documentNumber: "25444555", birthDate: "1975-04-11", phone: "+54 9 11 5555-0109", healthInsurance: "Swiss Medical", insuranceNumber: "SM-009876", deactivatedAt: "2026-10-01T13:00:00.000Z" },
     ],
@@ -108,6 +118,8 @@ async function seedPatients(doctorId: string, patients: SeedPatient[]) {
       ...patient,
       birthDate: new Date(birthDate),
       deactivatedAt: deactivatedAt ? new Date(deactivatedAt) : null,
+      // Same value the repository writes when the app saves a patient.
+      searchText: buildSearchText(patient.firstName, patient.lastName),
       // Written in a human format above, stored as E.164 like the app does.
       phone: phone ? toE164(phone) : null,
     };

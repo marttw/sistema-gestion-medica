@@ -297,3 +297,9 @@ Para cada funcionalidad, organizá tu respuesta en:
 **Próximo paso:** recomendación breve sin implementarla.
 
 El objetivo es desarrollar una aplicación de calidad profesional mientras aprendo de manera progresiva.
+
+## Reglas de Next.js para asistentes
+
+El archivo `AGENTS.md` (generado por Next.js) indica leer la documentación de la versión instalada antes de escribir código:
+
+@AGENTS.md

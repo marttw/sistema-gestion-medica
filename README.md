@@ -59,7 +59,7 @@ No existe registro público. En desarrollo, `pnpm db:seed` crea tres cuentas fic
 
 | Correo                | Médico          | Pacientes                       |
 | --------------------- | --------------- | ------------------------------- |
-| `medica@example.com`  | Dra. Ana Pérez  | 8 activos y 1 inactivo          |
+| `medica@example.com`  | Dra. Ana Pérez  | 14 activos (2 páginas) y 1 inactivo |
 | `medico2@example.com` | Dr. Bruno Gómez | 3 (distintos a los de Ana)      |
 | `medica3@example.com` | Dra. Carla Ruiz | Ninguno (muestra el estado vacío) |
 
@@ -98,6 +98,7 @@ Para verificar la conexión con la base: [http://localhost:3000/api/health](http
 | `pnpm db:generate`| Regenera el cliente de Prisma a partir del schema.                 |
 | `pnpm db:seed`   | Crea los datos de prueba de desarrollo.                            |
 | `pnpm db:normalize-phones` | Migración de datos: pasa los teléfonos guardados a E.164. Con `--dry-run` muestra los cambios sin aplicarlos. |
+| `pnpm db:backfill-search-text` | Migración de datos: completa la columna de búsqueda (`searchText`) de los pacientes existentes. Con `--dry-run` muestra los cambios sin aplicarlos. |
 
 > En Windows, si PowerShell bloquea `pnpm` ("running scripts is disabled"), usá `pnpm.cmd` o habilitá scripts locales con `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -176,6 +177,17 @@ Las reglas de unicidad (un DNI por médico) las garantiza una restricción de la
 
 Las modificaciones (por ejemplo `actions/update-patient.ts`) agregan una regla: el `UPDATE` filtra por el ID **y** por el médico de la sesión (`updateMany({ where: { id, doctorId } })`). Si no actualiza ninguna fila, el paciente no existe, es de otro médico o está inactivo, y la respuesta es la misma para todos los casos. El ID que llega a la acción, aunque esté ligado con `.bind`, viene del navegador y se trata como cualquier otro dato no confiable.
 
+### Búsqueda, filtros y paginación
+
+El listado se controla con la URL: `/patients?status=inactive&q=gomez&page=2`. Los parámetros se validan con Zod (`patientListParamsSchema`), y un valor inválido cae en el valor por defecto. Todo se resuelve en PostgreSQL: el navegador solo recibe la página pedida (10 pacientes).
+
+- **Búsqueda** por nombre, apellido o los primeros dígitos del DNI (con o sin puntos), sin distinguir mayúsculas ni acentos: "gomez" encuentra a "Gómez". Con varias palabras, todas tienen que coincidir.
+- **Cómo se ignoran los acentos:** la columna `searchText` guarda "nombre apellido" en minúsculas y sin tildes. La calcula `buildSearchText` (`features/patients/search.ts`) en el repositorio, cada vez que se crea o edita un paciente, y la búsqueda normaliza lo que se escribe con la misma función.
+- **El buscador** espera 300 ms sin teclear (debounce) y no navega si la búsqueda no cambió. También funciona como un formulario común, sin JavaScript.
+- **Orden determinista:** apellido, nombre e `id`, para que los homónimos no cambien de página.
+
+Si un paciente se crea o edita fuera del repositorio (por ejemplo, con un script), hay que calcular `searchText` con `buildSearchText`. Si no, no aparece en las búsquedas. `pnpm db:backfill-search-text` corrige las filas desactualizadas.
+
 ### Baja lógica de pacientes
 
 Un paciente no se borra nunca: se da de baja (`deactivatedAt` con fecha) y se puede reactivar. Las reglas:
@@ -198,6 +210,7 @@ Algunos datos se guardan en un formato canónico y se formatean al mostrarlos:
 | Teléfono | E.164: `+5491155550101` | `011 15-5555-0101` (los números extranjeros, en formato internacional) |
 | Última modificación | `timestamp` en UTC (`updatedAt`, lo actualiza Prisma) | `17/11/2026 15:42` (hora de Argentina) |
 | Baja lógica | `deactivatedAt`: `NULL` = activo; fecha = inactivo desde entonces | "Dado de baja el 01/10/2026 10:00" |
+| Texto de búsqueda | `searchText`: `"lucia fernandez"` (minúsculas, sin acentos) | No se muestra |
 
 Toda la lógica de teléfonos está en `src/features/patients/phone.ts`, sobre `libphonenumber-js`. Si no se indica el código de país, se asume Argentina. Un número sin `15` ni `9` se interpreta como fijo, porque no hay forma de saber si es un celular.
 

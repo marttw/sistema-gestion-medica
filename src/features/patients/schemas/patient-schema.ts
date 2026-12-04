@@ -117,6 +117,20 @@ export const patientIdSchema = z.uuid();
 // input: anything missing or unknown falls back to the active patients.
 export const patientStatusSchema = z.enum(["active", "inactive"]).catch("active");
 
+// The list's URL parameters (/patients?status=inactive&q=gomez&page=2).
+// The URL is user input: invalid values fall back to the defaults instead of
+// breaking the page (page=abc -> 1, a repeated ?q=a&q=b -> no search).
+export const patientListParamsSchema = z.object({
+  status: patientStatusSchema,
+  q: z
+    .string()
+    .transform((value) => value.trim().slice(0, 100))
+    .catch(""),
+  page: z.coerce.number().int().min(1).catch(1),
+});
+
+export type PatientListParams = z.output<typeof patientListParamsSchema>;
+
 // What the form holds (all strings).
 export type PatientFormInput = z.input<typeof patientSchema>;
 // What reaches the database (normalized).
