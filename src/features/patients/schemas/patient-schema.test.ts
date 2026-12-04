@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { emptyPatientForm, patientSchema, toPatientFormValues } from "./patient-schema";
+import {
+  emptyPatientForm,
+  patientSchema,
+  patientStatusSchema,
+  toPatientFormValues,
+} from "./patient-schema";
 
 const valid = {
   ...emptyPatientForm,
@@ -188,5 +193,18 @@ describe("toPatientFormValues", () => {
     const patient = { ...stored, ...overrides };
 
     expect(patientSchema.parse(toPatientFormValues(patient))).toEqual(patient);
+  });
+});
+
+describe("patientStatusSchema (list filter from the URL)", () => {
+  it.each([
+    ["inactive", "inactive"],
+    ["active", "active"],
+    [undefined, "active"],
+    ["INACTIVE", "active"],
+    ["deleted", "active"],
+    [["inactive", "active"], "active"],
+  ])("%j -> %s", (value, expected) => {
+    expect(patientStatusSchema.parse(value)).toBe(expected);
   });
 });

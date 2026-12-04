@@ -14,7 +14,8 @@ Registro de cada user story completada: qué se hizo, cómo y por qué. Compleme
 | US-08 | SIS-15 | Implementar alta de pacientes | ✅ Mergeada (PR #8) |
 | US-08b | SIS-22 | Normalizar teléfonos de pacientes a E.164 | ✅ Mergeada (PR #9) |
 | US-09 | SIS-16 | Visualizar detalle de paciente | ✅ Mergeada (PR #10) |
-| US-10 | SIS-17 | Modificar datos de pacientes | ✅ Completa |
+| US-10 | SIS-17 | Modificar datos de pacientes | ✅ Mergeada (PR #11) |
+| US-11 | SIS-18 | Implementar baja lógica de pacientes | ✅ Completa |
 
 ---
 
@@ -453,3 +454,61 @@ Story agregada al backlog durante la US-08. Al cargar pacientes de prueba, los t
 - **Fuera de alcance:**
   - Las ediciones concurrentes: si dos pestañas editan el mismo paciente, gana la última.
   - El aviso de "cambios sin guardar".
+
+---
+
+## US-11: Implementar baja lógica de pacientes
+
+**Fecha:** 2026-11-23
+
+Story hecha en parte por el usuario, con guía paso a paso: el campo, la migración y la primera parte del repositorio. El resto lo completó Claude.
+
+### Qué se hizo
+
+- **Modelo:** campo `deactivatedAt DateTime?` (migración `add_patient_deactivated_at`). `null` = activo; una fecha = inactivo desde ese momento.
+- **Repositorio:**
+  - `findPatientsByDoctor(doctorId, status)` filtra por estado.
+  - `deactivatePatientForDoctor` y `reactivatePatientForDoctor` usan `updateMany` y filtran por médico y por estado esperado.
+  - `findPatientByDocumentNumber` busca un paciente por DNI, para explicar un DNI duplicado.
+  - `updatePatientForDoctor` ahora exige que el paciente esté activo.
+- **Server Actions:** `deactivatePatient` y `reactivatePatient` (`actions/change-patient-status.ts`).
+- **DNI de un paciente inactivo:** `duplicateDniResult` (`actions/duplicate-dni.ts`), compartido por el alta y la edición, informa el caso y devuelve `inactivePatientId`. El formulario muestra un link "Ver paciente inactivo".
+- **Detalle:**
+  - Paciente activo: botones **Editar** y **Dar de baja** (con un `AlertDialog` de confirmación y un toast con "Deshacer").
+  - Paciente inactivo: un aviso "Paciente inactivo" con la fecha de baja y el botón **Reactivar**.
+- **Edición:** la página de un paciente inactivo muestra un aviso en lugar del formulario.
+- **Listado:**
+  - Filtro **Activos / Inactivos** con links (`?status=inactive`); el valor se valida con `patientStatusSchema`.
+  - Un estado vacío propio para los inactivos, y contadores "N pacientes inactivos".
+- **Seed:** Ricardo Benítez, paciente inactivo de Ana.
+- **`patientIdSchema`:** el UUID de un paciente, compartido por la consulta y las acciones.
+- **Tests:** 30 nuevos (168 en total).
+
+### Herramientas y para qué las usamos
+
+- **Soft delete (baja lógica):** se marca la fila en lugar de borrarla. Conserva los datos, permite deshacer y, en el futuro, que turnos o consultas sigan apuntando al paciente.
+- **`AlertDialog` de shadcn/ui** (`pnpm dlx shadcn@latest add alert-dialog`): la confirmación. A diferencia de `confirm()`, es accesible (el foco va al diálogo, se cierra con Escape y lo anuncian los lectores de pantalla) y respeta el diseño. A diferencia de un `Dialog` común, no se cierra al hacer clic afuera: obliga a elegir.
+- **`searchParams`:** el filtro vive en la URL. Sobrevive a una recarga, se puede compartir y funciona con "Atrás". Se filtra en el servidor.
+- **`.catch()` de Zod:** `z.enum([...]).catch("active")` convierte cualquier valor desconocido de la URL en el valor por defecto, en lugar de un error.
+
+### Decisiones
+
+- **Una columna de fecha en lugar de un booleano o un enum:** registra el estado y cuándo cambió, sin dos columnas que puedan contradecirse. Es una columna que admite `null`, así que la migración no reescribe filas: los pacientes existentes quedan activos sin una migración de datos.
+- **El DNI sigue siendo único entre activos e inactivos** (decisión del usuario):
+  - Un DNI es una persona, y un registro conserva toda su historia.
+  - Ante un DNI repetido, la app sugiere reactivar en lugar de duplicar.
+  - Consecuencia: la restricción `@@unique([doctorId, documentNumber])` no cambia, y **la reactivación nunca puede chocar** con otro paciente.
+  - Se descartó el índice único parcial (`WHERE "deactivatedAt" IS NULL`) que se había anticipado en la US-10, porque habría permitido dos registros de la misma persona.
+- **Los inactivos no se editan** (decisión del usuario): una baja significa "ya no lo administro". La regla está en el `WHERE` del `UPDATE`; la página de edición solo evita mostrar un formulario que no se podría guardar.
+- **El estado esperado va en el `WHERE`:**
+  - `deactivatedAt: null` al dar de baja y `{ not: null }` al reactivar.
+  - Repetir la operación no encuentra filas y conserva la fecha original. Verificado por HTTP: la segunda baja responde con un error y la fecha no cambia.
+- **Mensajes que no revelan de más:** "no figura entre tus pacientes activos" cubre a un paciente inexistente, ajeno o ya inactivo, igual que en la US-09.
+- **Reactivar no pide confirmación:** es inofensivo y fácil de deshacer. La baja sí la pide, y además el toast ofrece "Deshacer".
+- **El estado vacío de activos dice "No tenés pacientes activos"** (antes decía "Todavía no tenés pacientes registrados"): el médico puede tener inactivos.
+- **La cancelación del diálogo no tiene test automático:** probar componentes requiere React Testing Library, que se incorpora en la US-13. Se verificó a mano, y la acción solo se llama desde el botón de confirmar.
+- **Verificación por HTTP**, con llamadas directas a las Server Actions:
+  - Baja, baja repetida, edición de un inactivo, reactivación y reactivación de un activo.
+  - Ana dando de baja a un paciente de Bruno: rechazado, y el paciente sigue activo para Bruno.
+  - Sin sesión: 307.
+  - El detalle de un inactivo conserva todos sus datos.

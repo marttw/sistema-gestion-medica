@@ -4,7 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
 import type { PatientFormData } from "./schemas/patient-schema";
-import type { PatientDetail, PatientListItem } from "./types";
+import type { PatientDetail, PatientListItem, PatientStatus } from "./types";
 
 // Only the administrative columns the list shows (never doctorId).
 // `satisfies` checks the shape against Prisma's types without widening it.
@@ -20,10 +20,12 @@ const patientSelect = {
   insuranceNumber: true,
 } satisfies Prisma.PatientSelect;
 
-// The detail also shows when the patient was last modified.
+// The detail also shows when the patient was last modified and whether it
+// is inactive.
 const patientDetailSelect = {
   ...patientSelect,
   updatedAt: true,
+  deactivatedAt: true,
 } satisfies Prisma.PatientSelect;
 
 // Persistence only: no session, no business rules. It trusts the doctorId it
@@ -31,13 +33,21 @@ const patientDetailSelect = {
 // authenticated session (see queries.ts), never from user input.
 export async function findPatientsByDoctor(
   doctorId: string,
+  status: PatientStatus,
 ): Promise<PatientListItem[]> {
   return db.patient.findMany({
-    where: { doctorId },
+    where: { doctorId, deactivatedAt: statusFilter[status] },
     select: patientSelect,
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
 }
+
+// Soft delete: deactivatedAt is null for active patients and holds the
+// deactivation date for inactive ones.
+const statusFilter = {
+  active: null,
+  inactive: { not: null },
+} satisfies Record<PatientStatus, Prisma.PatientWhereInput["deactivatedAt"]>;
 
 // One patient, only if it belongs to the given doctor. Both conditions go in
 // the same WHERE, so another doctor's patient and a missing one look the same
@@ -53,8 +63,9 @@ export async function findPatientForDoctor(
   });
 }
 
-// Updates a patient only if it belongs to the given doctor; returns false
-// when no row matched (missing or another doctor's: same answer for both).
+// Updates a patient only if it belongs to the given doctor and is active;
+// returns false when no row matched (missing, another doctor's or inactive:
+// the same answer for all). An inactive patient must be reactivated first.
 // Ownership and the write are one atomic statement, with no "read, check,
 // then write" gap. Prisma sets updatedAt (@updatedAt) automatically.
 // Throws DuplicateDocumentNumberError when the new DNI belongs to another of
@@ -66,7 +77,7 @@ export async function updatePatientForDoctor(
 ): Promise<boolean> {
   try {
     const { count } = await db.patient.updateMany({
-      where: { id: patientId, doctorId },
+      where: { id: patientId, doctorId, deactivatedAt: null },
       data,
     });
     return count > 0;
@@ -76,6 +87,49 @@ export async function updatePatientForDoctor(
     }
     throw error;
   }
+}
+
+// Soft delete: marks the doctor's patient as inactive; the row and its data
+// stay in the database. Returns false when no row matched: missing, another
+// doctor's, or already inactive. Requiring `deactivatedAt: null` keeps the
+// original deactivation date if it runs twice (double click, two tabs).
+export async function deactivatePatientForDoctor(
+  doctorId: string,
+  patientId: string,
+): Promise<boolean> {
+  const { count } = await db.patient.updateMany({
+    where: { id: patientId, doctorId, deactivatedAt: null },
+    data: { deactivatedAt: new Date() },
+  });
+  return count > 0;
+}
+
+// Undoes the soft delete. Returns false when no row matched: missing,
+// another doctor's, or already active. It cannot hit the DNI unique
+// constraint: that rule includes inactive patients, so while this one was
+// inactive no other patient of the doctor could take its DNI.
+export async function reactivatePatientForDoctor(
+  doctorId: string,
+  patientId: string,
+): Promise<boolean> {
+  const { count } = await db.patient.updateMany({
+    where: { id: patientId, doctorId, deactivatedAt: { not: null } },
+    data: { deactivatedAt: null },
+  });
+  return count > 0;
+}
+
+// The doctor's patient with this DNI (active or not), to explain a duplicate
+// DNI: if it is inactive, the doctor should reactivate it, not register the
+// same person again.
+export async function findPatientByDocumentNumber(
+  doctorId: string,
+  documentNumber: string,
+): Promise<{ id: string; deactivatedAt: Date | null } | null> {
+  return db.patient.findUnique({
+    where: { doctorId_documentNumber: { doctorId, documentNumber } },
+    select: { id: true, deactivatedAt: true },
+  });
 }
 
 // Inserts a patient for the given doctor. The doctorId must come from the

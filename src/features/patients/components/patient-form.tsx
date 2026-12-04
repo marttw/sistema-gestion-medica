@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CircleAlert } from "lucide-react";
 import Link from "next/link";
-import { useState, useTransition, type ComponentProps } from "react";
+import { useState, useTransition, type ComponentProps, type ReactNode } from "react";
 import { type FieldError as RhfFieldError, useForm } from "react-hook-form";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -46,6 +46,8 @@ export function PatientForm({
   cancelHref: string;
 }) {
   const [serverError, setServerError] = useState<string | null>(null);
+  // Set when the DNI belongs to one of the doctor's inactive patients.
+  const [inactivePatientId, setInactivePatientId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const {
@@ -63,6 +65,7 @@ export function PatientForm({
   // handleSubmit only runs this when the browser-side validation passes.
   const onSubmit = handleSubmit(() => {
     setServerError(null);
+    setInactivePatientId(null);
     startTransition(async () => {
       // Send the raw form values (strings): the server validates and
       // normalizes them again with the same schema.
@@ -84,6 +87,7 @@ export function PatientForm({
       }
       if (fieldErrors.length > 0) setFocus(fieldErrors[0][0]);
       if (result.error) setServerError(result.error);
+      if (result.inactivePatientId) setInactivePatientId(result.inactivePatientId);
     });
   });
 
@@ -125,6 +129,18 @@ export function PatientForm({
             error={errors.documentNumber}
             description="Con o sin puntos."
             required
+            after={
+              inactivePatientId && (
+                // The same person is already registered, but inactive: the
+                // way forward is to reactivate that record.
+                <Link
+                  href={`/patients/${inactivePatientId}`}
+                  className="w-fit text-sm font-medium underline underline-offset-4"
+                >
+                  Ver paciente inactivo
+                </Link>
+              )
+            }
           >
             <Input
               inputMode="numeric"
@@ -210,12 +226,14 @@ export function PatientForm({
 }
 
 // Label + control + description + error, wired for screen readers.
+// `after` renders below the error (e.g. a link that helps fix it).
 function FormField({
   label,
   name,
   error,
   description,
   required = false,
+  after,
   children,
 }: {
   label: string;
@@ -223,6 +241,7 @@ function FormField({
   error?: RhfFieldError;
   description?: string;
   required?: boolean;
+  after?: ReactNode;
   children: ComponentProps<typeof Field>["children"];
 }) {
   return (
@@ -243,6 +262,7 @@ function FormField({
         <FieldDescription id={`${name}-description`}>{description}</FieldDescription>
       )}
       <FieldError id={`${name}-error`} errors={[error]} />
+      {after}
     </Field>
   );
 }

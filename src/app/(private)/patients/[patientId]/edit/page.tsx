@@ -1,9 +1,18 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, UserX } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { buttonVariants } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EditPatientForm } from "@/features/patients/components/edit-patient-form";
 import { getMyPatient } from "@/features/patients/queries";
@@ -35,6 +44,9 @@ async function EditPatientContent({
   // Same authorized lookup as the detail page: session + ownership.
   const patient = await getMyPatient(patientId);
   if (!patient) notFound();
+  // Inactive patients are read-only until reactivated (the action enforces
+  // it too: this only spares the doctor a form that could not be saved).
+  if (patient.deactivatedAt) return <InactivePatientNotice patientId={patient.id} />;
 
   return (
     <>
@@ -61,6 +73,27 @@ async function EditPatientContent({
         defaultValues={toPatientFormValues(patient)}
       />
     </>
+  );
+}
+
+function InactivePatientNotice({ patientId }: { patientId: string }) {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <UserX aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>Este paciente está inactivo</EmptyTitle>
+        <EmptyDescription>
+          Para modificar sus datos, primero reactivalo desde su ficha.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Link href={`/patients/${patientId}`} className={buttonVariants({ variant: "outline" })}>
+          Ver paciente
+        </Link>
+      </EmptyContent>
+    </Empty>
   );
 }
 

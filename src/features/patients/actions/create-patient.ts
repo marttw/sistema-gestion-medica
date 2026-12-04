@@ -7,11 +7,11 @@ import { requireSession } from "@/features/auth/session";
 import { DuplicateDocumentNumberError, insertPatient } from "../repository";
 import { patientSchema } from "../schemas/patient-schema";
 import {
-  DUPLICATE_DNI_MESSAGE,
   firstErrorPerField,
   INVALID_INPUT_MESSAGE,
   type PatientActionResult,
 } from "./patient-action-result";
+import { duplicateDniResult } from "./duplicate-dni";
 
 const UNEXPECTED_ERROR_MESSAGE =
   "No pudimos registrar al paciente. Intentá nuevamente.";
@@ -38,7 +38,7 @@ export async function createPatient(input: unknown): Promise<PatientActionResult
     await insertPatient(doctor.id, parsed.data);
   } catch (error) {
     if (error instanceof DuplicateDocumentNumberError) {
-      return { ok: false, fieldErrors: { documentNumber: DUPLICATE_DNI_MESSAGE } };
+      return duplicateDniResult(doctor.id, parsed.data.documentNumber);
     }
     console.error("Failed to create patient", error);
     return { ok: false, error: UNEXPECTED_ERROR_MESSAGE };

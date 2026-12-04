@@ -1,19 +1,20 @@
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { getMyPatients } from "../queries";
+import type { PatientStatus } from "../types";
 import { PatientCards } from "./patient-cards";
 import { toPatientDisplay } from "./patient-display";
-import { PatientsEmpty } from "./patients-empty";
+import { InactivePatientsEmpty, PatientsEmpty } from "./patients-empty";
 import { PatientsTable } from "./patients-table";
 
 // Server Component: the query runs on the server and only HTML reaches the
 // browser. If the query fails, the error bubbles up to the nearest
 // error.tsx boundary.
-export async function PatientList() {
-  const patients = await getMyPatients();
+export async function PatientList({ status }: { status: PatientStatus }) {
+  const patients = await getMyPatients(status);
 
   if (patients.length === 0) {
-    return <PatientsEmpty />;
+    return status === "active" ? <PatientsEmpty /> : <InactivePatientsEmpty />;
   }
 
   const today = new Date();
@@ -21,11 +22,7 @@ export async function PatientList() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        {patients.length === 1
-          ? "1 paciente"
-          : `${patients.length} pacientes`}
-      </p>
+      <p className="text-sm text-muted-foreground">{countLabel(patients.length, status)}</p>
       {/* Same data, two layouts: a table on desktop, cards on mobile. */}
       <div className="hidden md:block">
         <PatientsTable patients={rows} />
@@ -35,6 +32,13 @@ export async function PatientList() {
       </div>
     </div>
   );
+}
+
+// "1 paciente" / "8 pacientes" / "1 paciente inactivo" / "2 pacientes inactivos"
+function countLabel(count: number, status: PatientStatus): string {
+  const noun = count === 1 ? "paciente" : "pacientes";
+  const suffix = status === "inactive" ? (count === 1 ? " inactivo" : " inactivos") : "";
+  return `${count} ${noun}${suffix}`;
 }
 
 export function PatientListSkeleton() {

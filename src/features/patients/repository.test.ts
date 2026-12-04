@@ -2,21 +2,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Prisma } from "@/generated/prisma/client";
 
-const { findMany, findFirst, create, updateMany } = vi.hoisted(() => ({
+const { findMany, findFirst, findUnique, create, updateMany } = vi.hoisted(() => ({
   findMany: vi.fn(),
+  findUnique: vi.fn(),
   findFirst: vi.fn(),
   create: vi.fn(),
   updateMany: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db", () => ({ db: { patient: { findMany, findFirst, create, updateMany } } }));
+vi.mock("@/lib/db", () => ({ db: { patient: { findMany, findFirst, findUnique, create, updateMany } } }));
 
 import {
   DuplicateDocumentNumberError,
+  findPatientByDocumentNumber,
   findPatientForDoctor,
   findPatientsByDoctor,
+  deactivatePatientForDoctor,
   insertPatient,
+  reactivatePatientForDoctor,
   updatePatientForDoctor,
 } from "./repository";
 
@@ -68,15 +72,27 @@ afterEach(() => {
 });
 
 describe("findPatientsByDoctor", () => {
-  it("filters by doctor and orders by last name, then first name", async () => {
+  it("lists the doctor's active patients, ordered by last name, then first name", async () => {
     findMany.mockResolvedValue([]);
 
-    await findPatientsByDoctor("doctor-ana");
+    await findPatientsByDoctor("doctor-ana", "active");
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { doctorId: "doctor-ana" },
+        where: { doctorId: "doctor-ana", deactivatedAt: null },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      }),
+    );
+  });
+
+  it("lists the doctor's inactive patients", async () => {
+    findMany.mockResolvedValue([]);
+
+    await findPatientsByDoctor("doctor-ana", "inactive");
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { doctorId: "doctor-ana", deactivatedAt: { not: null } },
       }),
     );
   });
@@ -84,7 +100,7 @@ describe("findPatientsByDoctor", () => {
   it("selects only the list fields (never the doctor or timestamps)", async () => {
     findMany.mockResolvedValue([]);
 
-    await findPatientsByDoctor("doctor-ana");
+    await findPatientsByDoctor("doctor-ana", "active");
 
     const { select } = findMany.mock.calls[0][0];
     expect(Object.keys(select).sort()).toEqual([
@@ -120,16 +136,17 @@ describe("findPatientForDoctor", () => {
     await expect(findPatientForDoctor("doctor-ana", patientId)).resolves.toBeNull();
   });
 
-  it("selects the list fields plus updatedAt (never the doctor)", async () => {
+  it("selects the list fields plus updatedAt and deactivatedAt (never the doctor)", async () => {
     findFirst.mockResolvedValue(null);
     findMany.mockResolvedValue([]);
 
     await findPatientForDoctor("doctor-ana", patientId);
-    await findPatientsByDoctor("doctor-ana");
+    await findPatientsByDoctor("doctor-ana", "active");
 
     expect(findFirst.mock.calls[0][0].select).toEqual({
       ...findMany.mock.calls[0][0].select,
       updatedAt: true,
+      deactivatedAt: true,
     });
     expect(findFirst.mock.calls[0][0].select).not.toHaveProperty("doctorId");
   });
@@ -138,12 +155,12 @@ describe("findPatientForDoctor", () => {
 describe("updatePatientForDoctor", () => {
   const patientId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 
-  it("updates only the row that matches the patient id AND the doctor", async () => {
+  it("updates only the doctor's active patient with that id", async () => {
     updateMany.mockResolvedValue({ count: 1 });
 
     await expect(updatePatientForDoctor("doctor-ana", patientId, patientData)).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: patientId, doctorId: "doctor-ana" },
+      where: { id: patientId, doctorId: "doctor-ana", deactivatedAt: null },
       data: patientData,
     });
   });
@@ -156,7 +173,7 @@ describe("updatePatientForDoctor", () => {
     expect(updateMany.mock.calls[0][0].data).not.toHaveProperty("doctorId");
   });
 
-  it("returns false when no row matched (missing or another doctor's)", async () => {
+  it("returns false when no row matched (missing, another doctor's or inactive)", async () => {
     updateMany.mockResolvedValue({ count: 0 });
 
     await expect(updatePatientForDoctor("doctor-ana", patientId, patientData)).resolves.toBe(false);
@@ -180,5 +197,73 @@ describe("updatePatientForDoctor", () => {
     updateMany.mockRejectedValue(failure);
 
     await expect(updatePatientForDoctor("doctor-ana", patientId, patientData)).rejects.toBe(failure);
+  });
+});
+
+describe("deactivatePatientForDoctor", () => {
+  const patientId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("marks only the doctor's active patient as inactive, with the current date", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-23T15:00:00.000Z") });
+    updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(deactivatePatientForDoctor("doctor-ana", patientId)).resolves.toBe(true);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: patientId, doctorId: "doctor-ana", deactivatedAt: null },
+      data: { deactivatedAt: new Date("2026-11-23T15:00:00.000Z") },
+    });
+  });
+
+  it("is a soft delete: it never deletes rows or touches other fields", async () => {
+    updateMany.mockResolvedValue({ count: 1 });
+
+    await deactivatePatientForDoctor("doctor-ana", patientId);
+
+    expect(Object.keys(updateMany.mock.calls[0][0].data)).toEqual(["deactivatedAt"]);
+  });
+
+  it("returns false when no row matched (missing, another doctor's or already inactive)", async () => {
+    updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(deactivatePatientForDoctor("doctor-ana", patientId)).resolves.toBe(false);
+  });
+});
+
+describe("reactivatePatientForDoctor", () => {
+  const patientId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+  it("clears the deactivation date of the doctor's inactive patient", async () => {
+    updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(reactivatePatientForDoctor("doctor-ana", patientId)).resolves.toBe(true);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: patientId, doctorId: "doctor-ana", deactivatedAt: { not: null } },
+      data: { deactivatedAt: null },
+    });
+  });
+
+  it("returns false when no row matched (missing, another doctor's or already active)", async () => {
+    updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(reactivatePatientForDoctor("doctor-ana", patientId)).resolves.toBe(false);
+  });
+});
+
+describe("findPatientByDocumentNumber", () => {
+  it("looks the DNI up among the doctor's patients, active or not", async () => {
+    findUnique.mockResolvedValue({ id: "p1", deactivatedAt: null });
+
+    await expect(findPatientByDocumentNumber("doctor-ana", "30111222")).resolves.toEqual({
+      id: "p1",
+      deactivatedAt: null,
+    });
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { doctorId_documentNumber: { doctorId: "doctor-ana", documentNumber: "30111222" } },
+      select: { id: true, deactivatedAt: true },
+    });
   });
 });

@@ -1,25 +1,22 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 
 import { requireSession } from "@/features/auth/session";
 
 import { DuplicateDocumentNumberError, updatePatientForDoctor } from "../repository";
-import { patientSchema } from "../schemas/patient-schema";
+import { patientIdSchema, patientSchema } from "../schemas/patient-schema";
 import {
-  DUPLICATE_DNI_MESSAGE,
   firstErrorPerField,
   INVALID_INPUT_MESSAGE,
   type PatientActionResult,
 } from "./patient-action-result";
+import { duplicateDniResult } from "./duplicate-dni";
 
 const NOT_FOUND_MESSAGE =
-  "No encontramos este paciente. Puede que ya no figure en tu listado.";
+  "No encontramos este paciente entre tus pacientes activos. Puede que lo hayas dado de baja.";
 const UNEXPECTED_ERROR_MESSAGE =
   "No pudimos guardar los cambios. Intentá nuevamente.";
-
-const patientIdSchema = z.uuid();
 
 // The form binds the id (updatePatient.bind(null, id)), but bound arguments
 // travel from the browser like any other: both parameters are untrusted.
@@ -46,14 +43,14 @@ export async function updatePatient(
     };
   }
 
-  // 4. Persist only if the patient is this doctor's. No row updated means
-  //    missing or another doctor's: the same answer for both.
+  // 4. Persist only if the patient is this doctor's and active. No row
+  //    updated means missing, another doctor's or inactive: one answer.
   try {
     const updated = await updatePatientForDoctor(doctor.id, id.data, parsed.data);
     if (!updated) return { ok: false, error: NOT_FOUND_MESSAGE };
   } catch (error) {
     if (error instanceof DuplicateDocumentNumberError) {
-      return { ok: false, fieldErrors: { documentNumber: DUPLICATE_DNI_MESSAGE } };
+      return duplicateDniResult(doctor.id, parsed.data.documentNumber);
     }
     console.error("Failed to update patient", error);
     return { ok: false, error: UNEXPECTED_ERROR_MESSAGE };
