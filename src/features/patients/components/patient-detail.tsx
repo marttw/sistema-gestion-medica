@@ -1,13 +1,15 @@
-import { Pencil } from "lucide-react";
+import { Pencil, UserX } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import type { PatientDetail as PatientDetailData } from "../types";
 import { formatDateTime } from "../utils";
 import { toPatientDisplay } from "./patient-display";
+import { DeactivatePatientButton, ReactivatePatientButton } from "./patient-status-buttons";
 
 // Server Component: receives a patient already authorized by getMyPatient()
 // and only renders it. Same formatting as the list (toPatientDisplay).
@@ -19,28 +21,54 @@ export function PatientDetail({
   today: Date;
 }) {
   const display = toPatientDisplay(patient, today);
+  const fullName = `${patient.firstName} ${patient.lastName}`;
+  const isInactive = patient.deactivatedAt !== null;
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-2xl font-semibold tracking-tight">
-            {patient.firstName} {patient.lastName}
-          </h1>
+          <h1 className="font-heading text-2xl font-semibold tracking-tight">{fullName}</h1>
           <p className="text-muted-foreground">
             DNI <span className="tabular-nums">{display.documentNumber}</span> ·{" "}
             {display.age}
           </p>
         </div>
-        {/* Navigation, so a real link styled as a button. */}
-        <Link
-          href={`/patients/${patient.id}/edit`}
-          className={buttonVariants({ variant: "outline" })}
-        >
-          <Pencil aria-hidden="true" />
-          Editar
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          {isInactive ? (
+            // Read-only until reactivated: no "Editar".
+            <ReactivatePatientButton patientId={patient.id} patientName={fullName} />
+          ) : (
+            <>
+              {/* Navigation, so a real link styled as a button. */}
+              <Link
+                href={`/patients/${patient.id}/edit`}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <Pencil aria-hidden="true" />
+                Editar
+              </Link>
+              <DeactivatePatientButton patientId={patient.id} patientName={fullName} />
+            </>
+          )}
+        </div>
       </div>
+
+      {patient.deactivatedAt && (
+        <Alert>
+          <UserX aria-hidden="true" />
+          <AlertTitle>Paciente inactivo</AlertTitle>
+          <AlertDescription>
+            <p>
+              Dado de baja el{" "}
+              <time dateTime={patient.deactivatedAt.toISOString()} className="tabular-nums">
+                {formatDateTime(patient.deactivatedAt)}
+              </time>
+              . Sus datos se conservan; reactivalo para volver a administrarlo.
+            </p>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <DetailSection title="Datos personales">
         <DetailItem label="Nombre">{patient.firstName}</DetailItem>

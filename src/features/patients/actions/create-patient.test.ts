@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { requireSession, insertPatient, revalidatePath } = vi.hoisted(() => ({
-  requireSession: vi.fn(),
-  insertPatient: vi.fn(),
-  revalidatePath: vi.fn(),
-}));
+const { requireSession, insertPatient, findPatientByDocumentNumber, revalidatePath } =
+  vi.hoisted(() => ({
+    requireSession: vi.fn(),
+    insertPatient: vi.fn(),
+    findPatientByDocumentNumber: vi.fn(),
+    revalidatePath: vi.fn(),
+  }));
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/features/auth/session", () => ({ requireSession }));
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("../repository", async () => {
   // Keep the real error class so `instanceof` works in the action.
   class DuplicateDocumentNumberError extends Error {}
-  return { insertPatient, DuplicateDocumentNumberError };
+  return { insertPatient, findPatientByDocumentNumber, DuplicateDocumentNumberError };
 });
 
 import { DuplicateDocumentNumberError } from "../repository";
@@ -104,6 +107,7 @@ describe("createPatient", () => {
   it("reports a duplicate DNI on the DNI field", async () => {
     requireSession.mockResolvedValue(doctorAna);
     insertPatient.mockRejectedValue(new DuplicateDocumentNumberError());
+    findPatientByDocumentNumber.mockResolvedValue({ id: "p2", deactivatedAt: null });
 
     await expect(createPatient(validInput)).resolves.toEqual({
       ok: false,
@@ -125,5 +129,25 @@ describe("createPatient", () => {
     });
     expect(JSON.stringify(result)).not.toContain("ECONNREFUSED");
     expect(consoleError).toHaveBeenCalled();
+  });
+
+  it("suggests reactivating when the DNI belongs to an inactive patient", async () => {
+    requireSession.mockResolvedValue(doctorAna);
+    insertPatient.mockRejectedValue(new DuplicateDocumentNumberError());
+    findPatientByDocumentNumber.mockResolvedValue({
+      id: "0190a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b",
+      deactivatedAt: new Date("2026-11-20T12:00:00.000Z"),
+    });
+
+    await expect(createPatient(validInput)).resolves.toEqual({
+      ok: false,
+      fieldErrors: {
+        documentNumber:
+          "Ya tenés un paciente inactivo con este DNI. Reactivalo en lugar de registrarlo de nuevo.",
+      },
+      inactivePatientId: "0190a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b",
+    });
+    // Looked up within the session doctor's patients, by the normalized DNI.
+    expect(findPatientByDocumentNumber).toHaveBeenCalledWith("doctor-ana", "30111222");
   });
 });

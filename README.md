@@ -59,7 +59,7 @@ No existe registro público. En desarrollo, `pnpm db:seed` crea tres cuentas fic
 
 | Correo                | Médico          | Pacientes                       |
 | --------------------- | --------------- | ------------------------------- |
-| `medica@example.com`  | Dra. Ana Pérez  | 8                               |
+| `medica@example.com`  | Dra. Ana Pérez  | 8 activos y 1 inactivo          |
 | `medico2@example.com` | Dr. Bruno Gómez | 3 (distintos a los de Ana)      |
 | `medica3@example.com` | Dra. Carla Ruiz | Ninguno (muestra el estado vacío) |
 
@@ -174,7 +174,16 @@ Las escrituras siguen el mismo principio. Una Server Action (por ejemplo `action
 
 Las reglas de unicidad (un DNI por médico) las garantiza una restricción de la base, no una consulta previa, para que dos pedidos simultáneos no puedan saltearla.
 
-Las modificaciones (por ejemplo `actions/update-patient.ts`) agregan una regla: el `UPDATE` filtra por el ID **y** por el médico de la sesión (`updateMany({ where: { id, doctorId } })`). Si no actualiza ninguna fila, el paciente no existe o es de otro médico, y la respuesta es la misma para los dos casos. El ID que llega a la acción, aunque esté ligado con `.bind`, viene del navegador y se trata como cualquier otro dato no confiable.
+Las modificaciones (por ejemplo `actions/update-patient.ts`) agregan una regla: el `UPDATE` filtra por el ID **y** por el médico de la sesión (`updateMany({ where: { id, doctorId } })`). Si no actualiza ninguna fila, el paciente no existe, es de otro médico o está inactivo, y la respuesta es la misma para todos los casos. El ID que llega a la acción, aunque esté ligado con `.bind`, viene del navegador y se trata como cualquier otro dato no confiable.
+
+### Baja lógica de pacientes
+
+Un paciente no se borra nunca: se da de baja (`deactivatedAt` con fecha) y se puede reactivar. Las reglas:
+
+- El listado muestra los activos por defecto. El filtro **Inactivos** (`/patients?status=inactive`) muestra los dados de baja.
+- Un paciente inactivo se puede consultar, pero no editar: primero hay que reactivarlo.
+- **El DNI sigue siendo único entre activos e inactivos.** Un DNI es una persona y tiene un solo registro. Si se intenta registrar o asignar el DNI de un paciente inactivo, el formulario lo informa y ofrece un link para reactivarlo. Por eso la reactivación nunca choca con otro paciente.
+- Dar de baja y reactivar filtran en el `UPDATE` por médico **y** por el estado esperado. Repetir la operación (doble clic, dos pestañas) no hace nada y conserva la fecha original de la baja.
 
 El formulario de pacientes (`components/patient-form.tsx`) se comparte entre el alta y la edición: recibe la acción, los valores iniciales y qué hacer al guardar. Cada flujo tiene su propio componente (`create-patient-form.tsx` y `edit-patient-form.tsx`) y su propia Server Action. Lo único compartido es el schema Zod, que define qué es un paciente válido.
 
@@ -188,6 +197,7 @@ Algunos datos se guardan en un formato canónico y se formatean al mostrarlos:
 | Fecha de nacimiento | `DATE` (sin hora) | `14/05/1983` |
 | Teléfono | E.164: `+5491155550101` | `011 15-5555-0101` (los números extranjeros, en formato internacional) |
 | Última modificación | `timestamp` en UTC (`updatedAt`, lo actualiza Prisma) | `17/11/2026 15:42` (hora de Argentina) |
+| Baja lógica | `deactivatedAt`: `NULL` = activo; fecha = inactivo desde entonces | "Dado de baja el 01/10/2026 10:00" |
 
 Toda la lógica de teléfonos está en `src/features/patients/phone.ts`, sobre `libphonenumber-js`. Si no se indica el código de país, se asume Argentina. Un número sin `15` ni `9` se interpreta como fijo, porque no hay forma de saber si es un celular.
 

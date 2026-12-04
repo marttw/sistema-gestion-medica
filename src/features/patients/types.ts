@@ -15,4 +15,7 @@ export type PatientListItem = {
 // What the detail page needs: the list's fields plus the last modification.
 export type PatientDetail = PatientListItem & {
   updatedAt: Date;
+  deactivatedAt: Date | null;
 };
+
+export type PatientStatus = "active" | "inactive";

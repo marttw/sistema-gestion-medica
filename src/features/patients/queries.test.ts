@@ -26,7 +26,20 @@ describe("getMyPatients", () => {
     findPatientsByDoctor.mockResolvedValue(patients);
 
     await expect(getMyPatients()).resolves.toBe(patients);
-    expect(findPatientsByDoctor).toHaveBeenCalledWith("doctor-ana");
+    expect(findPatientsByDoctor).toHaveBeenCalledWith("doctor-ana", "active");
+  });
+
+  it("lists active patients by default and inactive ones when asked", async () => {
+    requireSession.mockResolvedValue(doctorAna);
+    findPatientsByDoctor.mockResolvedValue([]);
+
+    await getMyPatients();
+    await getMyPatients("inactive");
+
+    expect(findPatientsByDoctor.mock.calls).toEqual([
+      ["doctor-ana", "active"],
+      ["doctor-ana", "inactive"],
+    ]);
   });
 
   it("scopes each doctor to their own id", async () => {
@@ -38,8 +51,8 @@ describe("getMyPatients", () => {
     await getMyPatients();
 
     expect(findPatientsByDoctor.mock.calls).toEqual([
-      ["doctor-ana"],
-      ["doctor-bruno"],
+      ["doctor-ana", "active"],
+      ["doctor-bruno", "active"],
     ]);
   });
 

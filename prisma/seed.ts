@@ -17,6 +17,8 @@ type SeedPatient = {
   email?: string;
   healthInsurance?: string;
   insuranceNumber?: string;
+  // ISO date-time of the soft delete; omitted = active.
+  deactivatedAt?: string;
 };
 
 type SeedDoctor = {
@@ -38,6 +40,8 @@ const DOCTORS: SeedDoctor[] = [
       { firstName: "Diego", lastName: "Sánchez", documentNumber: "33222111", birthDate: "1987-07-21", phone: "+54 9 11 5555-0106" },
       { firstName: "Camila", lastName: "Díaz", documentNumber: "38444333", birthDate: "1994-03-05", phone: "+54 9 11 5555-0107", email: "camila.diaz@example.com", healthInsurance: "IOMA", insuranceNumber: "2038444333" },
       { firstName: "Tomás", lastName: "Álvarez", documentNumber: "52111000", birthDate: "2012-10-18", phone: "+54 9 11 5555-0108", healthInsurance: "OSDE", insuranceNumber: "61234567899" },
+      // Inactive: shows the "Inactivos" filter and reactivation.
+      { firstName: "Ricardo", lastName: "Benítez", documentNumber: "25444555", birthDate: "1975-04-11", phone: "+54 9 11 5555-0109", healthInsurance: "Swiss Medical", insuranceNumber: "SM-009876", deactivatedAt: "2026-10-01T13:00:00.000Z" },
     ],
   },
   {
@@ -99,10 +103,11 @@ async function ensureDoctor(
 }
 
 async function seedPatients(doctorId: string, patients: SeedPatient[]) {
-  for (const { birthDate, phone, ...patient } of patients) {
+  for (const { birthDate, phone, deactivatedAt, ...patient } of patients) {
     const data = {
       ...patient,
       birthDate: new Date(birthDate),
+      deactivatedAt: deactivatedAt ? new Date(deactivatedAt) : null,
       // Written in a human format above, stored as E.164 like the app does.
       phone: phone ? toE164(phone) : null,
     };

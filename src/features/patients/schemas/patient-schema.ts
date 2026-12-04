@@ -109,6 +109,14 @@ export const patientSchema = z
     }
   });
 
+// Patient ids are UUIDs. Anything else cannot match a patient, and the UUID
+// column would reject it with an error, so ids are checked before querying.
+export const patientIdSchema = z.uuid();
+
+// The list's status filter, from the URL (?status=inactive). The URL is user
+// input: anything missing or unknown falls back to the active patients.
+export const patientStatusSchema = z.enum(["active", "inactive"]).catch("active");
+
 // What the form holds (all strings).
 export type PatientFormInput = z.input<typeof patientSchema>;
 // What reaches the database (normalized).

@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { requireSession, updatePatientForDoctor, revalidatePath } = vi.hoisted(() => ({
-  requireSession: vi.fn(),
-  updatePatientForDoctor: vi.fn(),
-  revalidatePath: vi.fn(),
-}));
+const { requireSession, updatePatientForDoctor, findPatientByDocumentNumber, revalidatePath } =
+  vi.hoisted(() => ({
+    requireSession: vi.fn(),
+    updatePatientForDoctor: vi.fn(),
+    findPatientByDocumentNumber: vi.fn(),
+    revalidatePath: vi.fn(),
+  }));
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/features/auth/session", () => ({ requireSession }));
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("../repository", async () => {
   // Keep a real error class so `instanceof` works in the action.
   class DuplicateDocumentNumberError extends Error {}
-  return { updatePatientForDoctor, DuplicateDocumentNumberError };
+  return { updatePatientForDoctor, findPatientByDocumentNumber, DuplicateDocumentNumberError };
 });
 
 import { DuplicateDocumentNumberError } from "../repository";
@@ -22,7 +25,7 @@ const doctorAna = { id: "doctor-ana", name: "Dra. Ana Pérez", email: "medica@ex
 const patientId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const NOT_FOUND = {
   ok: false,
-  error: "No encontramos este paciente. Puede que ya no figure en tu listado.",
+  error: "No encontramos este paciente entre tus pacientes activos. Puede que lo hayas dado de baja.",
 };
 
 const validInput = {
@@ -86,12 +89,34 @@ describe("updatePatient", () => {
   it("reports a DNI that belongs to another of the doctor's patients", async () => {
     requireSession.mockResolvedValue(doctorAna);
     updatePatientForDoctor.mockRejectedValue(new DuplicateDocumentNumberError());
+    findPatientByDocumentNumber.mockResolvedValue({ id: "p2", deactivatedAt: null });
 
     await expect(updatePatient(patientId, validInput)).resolves.toEqual({
       ok: false,
       fieldErrors: { documentNumber: "Ya tenés un paciente registrado con este DNI." },
     });
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("suggests reactivating when the new DNI belongs to an inactive patient", async () => {
+    requireSession.mockResolvedValue(doctorAna);
+    updatePatientForDoctor.mockRejectedValue(new DuplicateDocumentNumberError());
+    findPatientByDocumentNumber.mockResolvedValue({
+      id: "0190a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b",
+      deactivatedAt: new Date("2026-11-20T12:00:00.000Z"),
+    });
+
+    await expect(updatePatient(patientId, validInput)).resolves.toMatchObject({
+      ok: false,
+      inactivePatientId: "0190a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b",
+    });
+  });
+
+  it("refuses to edit an inactive patient (no active row matches)", async () => {
+    requireSession.mockResolvedValue(doctorAna);
+    updatePatientForDoctor.mockResolvedValue(false);
+
+    await expect(updatePatient(patientId, validInput)).resolves.toEqual(NOT_FOUND);
   });
 
   it("answers 'not found' when the patient does not exist", async () => {
