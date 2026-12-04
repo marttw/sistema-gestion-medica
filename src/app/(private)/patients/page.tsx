@@ -7,8 +7,9 @@ import {
   PatientList,
   PatientListSkeleton,
 } from "@/features/patients/components/patient-list";
+import { PatientSearch } from "@/features/patients/components/patient-search";
 import { PatientStatusTabs } from "@/features/patients/components/patient-status-tabs";
-import { patientStatusSchema } from "@/features/patients/schemas/patient-schema";
+import { patientListParamsSchema } from "@/features/patients/schemas/patient-schema";
 
 export const metadata: Metadata = {
   title: "Pacientes",
@@ -40,13 +41,18 @@ export default function PatientsPage({ searchParams }: PageProps<"/patients">) {
 async function PatientsContent({
   searchParams,
 }: Pick<PageProps<"/patients">, "searchParams">) {
-  // ?status=inactive shows the inactive patients; anything else, the active.
-  const status = patientStatusSchema.parse((await searchParams).status);
+  // ?status=inactive&q=gomez&page=2, validated: invalid values fall back to
+  // the defaults (active, no search, page 1).
+  const params = patientListParamsSchema.parse(await searchParams);
 
   return (
     <div className="flex flex-col gap-4">
-      <PatientStatusTabs current={status} />
-      <PatientList status={status} />
+      {/* Search and status filter: stacked on mobile, side by side on desktop. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <PatientSearch status={params.status} query={params.q} />
+        <PatientStatusTabs current={params.status} q={params.q} />
+      </div>
+      <PatientList params={params} />
     </div>
   );
 }
@@ -54,7 +60,10 @@ async function PatientsContent({
 function PatientsContentSkeleton() {
   return (
     <div className="flex flex-col gap-4">
-      <Skeleton className="h-10 w-48" />
+      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
+        <Skeleton className="h-8 w-full sm:max-w-sm" />
+        <Skeleton className="h-10 w-48" />
+      </div>
       <PatientListSkeleton />
     </div>
   );

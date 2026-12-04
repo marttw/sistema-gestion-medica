@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   emptyPatientForm,
+  patientListParamsSchema,
   patientSchema,
   patientStatusSchema,
   toPatientFormValues,
@@ -206,5 +207,29 @@ describe("patientStatusSchema (list filter from the URL)", () => {
     [["inactive", "active"], "active"],
   ])("%j -> %s", (value, expected) => {
     expect(patientStatusSchema.parse(value)).toBe(expected);
+  });
+});
+
+describe("patientListParamsSchema (list URL)", () => {
+  it("uses the defaults when there are no parameters", () => {
+    expect(patientListParamsSchema.parse({})).toEqual({ status: "active", q: "", page: 1 });
+  });
+
+  it("reads status, search and page together", () => {
+    expect(
+      patientListParamsSchema.parse({ status: "inactive", q: "  gomez ", page: "3" }),
+    ).toEqual({ status: "inactive", q: "gomez", page: 3 });
+  });
+
+  it.each(["abc", "0", "-2", "1.5", ""])("falls back to page 1 for page=%j", (page) => {
+    expect(patientListParamsSchema.parse({ page }).page).toBe(1);
+  });
+
+  it("ignores a repeated search parameter", () => {
+    expect(patientListParamsSchema.parse({ q: ["a", "b"] }).q).toBe("");
+  });
+
+  it("caps the search text at 100 characters", () => {
+    expect(patientListParamsSchema.parse({ q: "x".repeat(300) }).q).toHaveLength(100);
   });
 });

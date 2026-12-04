@@ -15,7 +15,8 @@ Registro de cada user story completada: qué se hizo, cómo y por qué. Compleme
 | US-08b | SIS-22 | Normalizar teléfonos de pacientes a E.164 | ✅ Mergeada (PR #9) |
 | US-09 | SIS-16 | Visualizar detalle de paciente | ✅ Mergeada (PR #10) |
 | US-10 | SIS-17 | Modificar datos de pacientes | ✅ Mergeada (PR #11) |
-| US-11 | SIS-18 | Implementar baja lógica de pacientes | ✅ Completa |
+| US-11 | SIS-18 | Implementar baja lógica de pacientes | ✅ Mergeada (PR #12) |
+| US-12 | SIS-19 | Implementar búsqueda, filtros y paginación | ✅ Completa |
 
 ---
 
@@ -512,3 +513,67 @@ Story hecha en parte por el usuario, con guía paso a paso: el campo, la migraci
   - Ana dando de baja a un paciente de Bruno: rechazado, y el paciente sigue activo para Bruno.
   - Sin sesión: 307.
   - El detalle de un inactivo conserva todos sus datos.
+
+---
+
+## US-12: Implementar búsqueda, filtros y paginación
+
+**Fecha:** 2026-12-04
+
+### Qué se hizo
+
+- **Buscador** en `/patients`: por nombre, apellido o DNI (con o sin puntos), sin distinguir mayúsculas ni acentos. Se combina con las pestañas Activos / Inactivos.
+- **Paginación** de 10 pacientes por página, con "Mostrando 11–20 de 37" y los links Anterior y Siguiente.
+- **Todo en la URL:** `/patients?status=inactive&q=gomez&page=2`, validada con `patientListParamsSchema`. `patientsHref` arma URLs canónicas, sin valores por defecto.
+- **Columna `searchText`** (migración `add_patient_search_text`), que el repositorio completa al crear y editar.
+- **Migración de datos** `pnpm db:backfill-search-text`, para completar `searchText` en los pacientes existentes. Probada con `--dry-run`, una corrida real (14 filas) y una segunda corrida sin cambios.
+- **Consulta paginada:** `findMany` y `count` en una transacción, ordenadas por apellido, nombre e `id`.
+- **Estados vacíos:** búsqueda sin resultados (con un link para limpiarla) y página fuera de rango (con un link a la última página).
+- **Seed:** 6 pacientes más para Ana (14 activos, 2 páginas), con apellidos acentuados (Núñez, Agüero, Ibáñez) y dos homónimos "Gómez, Juan".
+- **Tests:** 43 nuevos (211 en total).
+- **Cambios del entorno**, a pedido del usuario:
+  - `.gitignore` ignora las skills de IA instaladas localmente (`.agents/`, `.windsurf/`, `.claude/skills/` y `skills-lock.json`).
+  - CLAUDE.md importa `AGENTS.md` (`@AGENTS.md`), para que Claude Code siempre lea la regla de Next sobre su documentación.
+
+### Herramientas y para qué las usamos
+
+- **`searchParams`:** los parámetros de la URL llegan a la página como una promesa. Con Cache Components son datos del request, así que se leen dentro de `<Suspense>`.
+- **Debounce:** esperar a que el usuario deje de escribir antes de buscar. Se implementó con `setTimeout` y `clearTimeout`, sin bibliotecas.
+- **`router.replace` y `useTransition`:** el buscador cambia la URL sin agregar una entrada al historial por cada letra. La transición mantiene la lista anterior visible y muestra un indicador mientras llega la nueva.
+- **`String.prototype.normalize("NFD")`:** separa cada letra de su tilde ("á" → "a" + "´"); después se eliminan las marcas (`\p{M}`).
+- **Paginación por offset (`skip`/`take`) y `count`** de Prisma, en un `$transaction`.
+
+### Decisiones
+
+- **Búsqueda sin acentos con una columna normalizada** (decisión del usuario):
+  - `searchText` la calcula una única función, `buildSearchText`. La búsqueda normaliza lo que se escribe con la misma función, así que las dos puntas no pueden divergir.
+  - **Alternativa descartada: la extensión `unaccent` de PostgreSQL.** Prisma no la soporta en sus consultas (habría que escribir SQL a mano), y tendríamos dos normalizaciones (SQL y JS) que podrían diferir.
+  - **Costo:** todo lo que escriba pacientes tiene que pasar por el repositorio (o usar `buildSearchText`), y las filas previas necesitaron una migración de datos.
+- **Cada palabra debe coincidir (AND).** Cada una puede estar en el nombre, en el apellido o, si es un número, al principio del DNI. Se conservan solo letras, dígitos, apóstrofos y guiones: eso descarta los comodines de `LIKE` (`%` y `_`).
+- **Paginación por offset y no por cursor:**
+  - La paginación por cursor ("los 10 siguientes a este paciente") es más eficiente con muchas filas y no se desfasa si cambian los datos, pero no permite saltar a "la página 3" ni mostrar el total.
+  - Con cientos de pacientes por médico, el offset es simple y suficiente.
+- **Orden determinista:** sin el `id` como desempate, PostgreSQL puede devolver en cualquier orden las filas con el mismo apellido y nombre, y un paciente podría repetirse o desaparecer entre páginas. Verificado con los dos "Gómez, Juan": las 14 filas aparecen una sola vez entre las dos páginas.
+- **`count` en la misma transacción que la página**, para que el total y las filas se lean del mismo estado de la base.
+- **Sin índice de texto (trigramas):**
+  - `contains` se traduce a `LIKE '%texto%'`, que no usa índices comunes. Pero el `WHERE "doctorId"` ya acota la búsqueda a los pacientes de un médico (cientos).
+  - Un índice GIN de trigramas (`pg_trgm`) convendría con decenas de miles de pacientes por médico.
+- **Evitar consultas innecesarias:**
+  - Debounce de 300 ms.
+  - El buscador no navega si los términos normalizados no cambiaron (por ejemplo, "Gómez " y "gomez").
+  - `router.replace` en lugar de `push`.
+  - Cambiar la búsqueda o el estado vuelve a la página 1.
+- **La URL es entrada del usuario:**
+  - `page=abc` → página 1.
+  - Un `q` repetido → sin búsqueda.
+  - `q` se limita a 100 caracteres.
+  - Una página fuera de rango muestra un aviso, no un error.
+- **El buscador también es un `<form method="get">`:** Enter funciona aunque el JavaScript todavía no haya cargado. El estado se conserva con un campo oculto.
+- **El contador usa `role="status"`:** un lector de pantalla anuncia "Mostrando 1–3 de 3 pacientes" después de cada búsqueda.
+- **Lint detectó un error real:** el buscador modificaba un `ref` durante el render (`react-hooks/refs`), y React puede renderizar más de una vez o descartar un render. Se reemplazó por estado.
+- **Verificación por HTTP:**
+  - Búsqueda por nombre, apellido, DNI con puntos, sin acentos y con varias palabras.
+  - Filtro de estado combinado con búsqueda.
+  - Orden estable entre páginas y al recargar.
+  - Una página fuera de rango y comodines en la búsqueda.
+  - **Aislamiento:** Ana busca "torres" (paciente de Bruno) y no obtiene resultados; Bruno sí lo encuentra.

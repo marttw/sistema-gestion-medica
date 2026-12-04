@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
 import type { PatientFormData } from "./schemas/patient-schema";
+import { buildSearchText, searchWhere } from "./search";
 import type { PatientDetail, PatientListItem, PatientStatus } from "./types";
 
 // Only the administrative columns the list shows (never doctorId).
@@ -31,15 +32,39 @@ const patientDetailSelect = {
 // Persistence only: no session, no business rules. It trusts the doctorId it
 // receives, so it must only be called from code that took that id from the
 // authenticated session (see queries.ts), never from user input.
+//
+// One page of the doctor's patients that match the filters, plus how many
+// match in total (to paginate). Filtering, ordering and paging all happen in
+// PostgreSQL: only the requested page travels to the server (and the page's
+// HTML to the browser), never the doctor's whole list.
 export async function findPatientsByDoctor(
   doctorId: string,
-  status: PatientStatus,
-): Promise<PatientListItem[]> {
-  return db.patient.findMany({
-    where: { doctorId, deactivatedAt: statusFilter[status] },
-    select: patientSelect,
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-  });
+  filter: { status: PatientStatus; terms: string[] },
+  page: { skip: number; take: number },
+): Promise<{ patients: PatientListItem[]; total: number }> {
+  // doctorId is always part of the WHERE; the search only narrows it further.
+  const where: Prisma.PatientWhereInput = {
+    doctorId,
+    deactivatedAt: statusFilter[filter.status],
+    ...searchWhere(filter.terms),
+  };
+
+  // Both queries in one transaction, so the total matches the page even if
+  // a patient is created or deactivated at the same moment.
+  const [patients, total] = await db.$transaction([
+    db.patient.findMany({
+      where,
+      select: patientSelect,
+      // id breaks ties (two "Gómez, Juan"): without it, PostgreSQL may return
+      // equal rows in any order, and a patient could repeat or vanish
+      // between pages.
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],
+      skip: page.skip,
+      take: page.take,
+    }),
+    db.patient.count({ where }),
+  ]);
+  return { patients, total };
 }
 
 // Soft delete: deactivatedAt is null for active patients and holds the
@@ -78,7 +103,7 @@ export async function updatePatientForDoctor(
   try {
     const { count } = await db.patient.updateMany({
       where: { id: patientId, doctorId, deactivatedAt: null },
-      data,
+      data: { ...data, searchText: buildSearchText(data.firstName, data.lastName) },
     });
     return count > 0;
   } catch (error) {
@@ -142,7 +167,11 @@ export async function insertPatient(
 ): Promise<{ id: string }> {
   try {
     return await db.patient.create({
-      data: { ...data, doctorId },
+      data: {
+        ...data,
+        searchText: buildSearchText(data.firstName, data.lastName),
+        doctorId,
+      },
       select: { id: true },
     });
   } catch (error) {

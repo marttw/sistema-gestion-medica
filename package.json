@@ -13,6 +13,7 @@
     "db:generate": "prisma generate",
     "db:seed": "prisma db seed",
     "db:normalize-phones": "tsx --conditions=react-server prisma/data-migrations/normalize-patient-phones.ts",
+    "db:backfill-search-text": "tsx --conditions=react-server prisma/data-migrations/backfill-search-text.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

@@ -1,4 +1,7 @@
-import { UserCheck, Users } from "lucide-react";
+import { FileSearch, SearchX, UserCheck, Users } from "lucide-react";
+import Link from "next/link";
+
+import { buttonVariants } from "@/components/ui/button";
 
 import {
   Empty,
@@ -45,6 +48,51 @@ export function InactivePatientsEmpty() {
           reactivarlo desde acá.
         </EmptyDescription>
       </EmptyHeader>
+    </Empty>
+  );
+}
+
+// A search with no matches (within the current status).
+export function NoSearchResults({ query, clearHref }: { query: string; clearHref: string }) {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SearchX aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>No encontramos pacientes para «{query}»</EmptyTitle>
+        <EmptyDescription>
+          Probá con otra parte del nombre o del apellido, o con los primeros
+          dígitos del DNI.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Link href={clearHref} className={buttonVariants({ variant: "outline" })}>
+          Limpiar búsqueda
+        </Link>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+// A page number past the last page (an old link, or typed by hand).
+export function PageOutOfRange({ lastPageHref }: { lastPageHref: string }) {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <FileSearch aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>Esta página no tiene pacientes</EmptyTitle>
+        <EmptyDescription>
+          Puede que el listado haya cambiado desde que abriste el enlace.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Link href={lastPageHref} className={buttonVariants({ variant: "outline" })}>
+          Ir a la última página
+        </Link>
+      </EmptyContent>
     </Empty>
   );
 }
