@@ -1,0 +1,82 @@
+# Continuous integration: every pull request and every push to main runs the
+# same checks as a local `pnpm lint && pnpm typecheck && pnpm test:all && pnpm build`.
+# A red check on the PR means something that used to work is broken.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to the same branch cancels the run that is now outdated.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, types, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Throwaway PostgreSQL for the integration tests, configured like the
+    # local one (docker-compose.yml): same version, Spanish ICU collation.
+    # Its credentials are not secrets: the database only lives during the run
+    # and only holds fictitious test data.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: medical_app_test
+          POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=es-AR"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d medical_app_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/medical_app_test?schema=public
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/medical_app_test?schema=public
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Also runs `prisma generate` (postinstall).
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # A fresh random secret per run: nothing to store in the repository.
+      - name: Generate auth secret
+        run: echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # Unit, component and integration tests. The integration tests apply
+      # the migrations to the service database before running.
+      - name: Tests
+        run: pnpm test:all
+
+      - name: Build
+        run: pnpm build

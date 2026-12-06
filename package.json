@@ -14,8 +14,10 @@
     "db:seed": "prisma db seed",
     "db:normalize-phones": "tsx --conditions=react-server prisma/data-migrations/normalize-patient-phones.ts",
     "db:backfill-search-text": "tsx --conditions=react-server prisma/data-migrations/backfill-search-text.ts",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "test": "vitest run --project unit --project components",
+    "test:watch": "vitest --project unit --project components",
+    "test:integration": "vitest run --project integration",
+    "test:all": "vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -40,6 +42,10 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.4",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
@@ -47,6 +53,7 @@
     "dotenv": "^18.0.9",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "jsdom": "^31.0.1",
     "prisma": "7.10.1",
     "tailwindcss": "4.3.4",
     "tsx": "^4.23.15",

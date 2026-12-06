@@ -16,7 +16,8 @@ Registro de cada user story completada: qué se hizo, cómo y por qué. Compleme
 | US-09 | SIS-16 | Visualizar detalle de paciente | ✅ Mergeada (PR #10) |
 | US-10 | SIS-17 | Modificar datos de pacientes | ✅ Mergeada (PR #11) |
 | US-11 | SIS-18 | Implementar baja lógica de pacientes | ✅ Mergeada (PR #12) |
-| US-12 | SIS-19 | Implementar búsqueda, filtros y paginación | ✅ Completa |
+| US-12 | SIS-19 | Implementar búsqueda, filtros y paginación | ✅ Mergeada (PR #13) |
+| US-13 | SIS-20 | Implementar testing de los flujos principales | ✅ Completa |
 
 ---
 
@@ -577,3 +578,82 @@ Story hecha en parte por el usuario, con guía paso a paso: el campo, la migraci
   - Orden estable entre páginas y al recargar.
   - Una página fuera de rango y comodines en la búsqueda.
   - **Aislamiento:** Ana busca "torres" (paciente de Bruno) y no obtiene resultados; Bruno sí lo encuentra.
+
+---
+
+## US-13: Implementar testing de los flujos principales
+
+**Fecha:** 2026-12-04
+
+### Qué se hizo
+
+- **Tres tipos de tests**, separados en "projects" de Vitest:
+
+  | Tipo | Archivos | Entorno |
+  | --- | --- | --- |
+  | Unitarios | `*.test.ts` | Node, con mocks |
+  | Componentes | `*.test.tsx` | jsdom + React Testing Library |
+  | Integración | `*.integration.test.ts` | Node + PostgreSQL de test |
+
+- **Comandos:** `pnpm test` (unitarios + componentes, sin Docker), `pnpm test:integration` y `pnpm test:all` (todo).
+- **Base de datos de test** (`src/test/integration/`):
+  - Una base separada en el mismo contenedor: el nombre de `DATABASE_URL` más `_test`, o `TEST_DATABASE_URL`.
+  - `global-setup.ts` la crea si no existe y le aplica las migraciones con `prisma migrate deploy`, una vez por corrida.
+  - `setup.ts` vacía las tablas antes de cada test, simula la sesión y `revalidatePath`.
+  - `factories.ts` crea médicos y pacientes ficticios; `session.ts` define con `signInAs` quién está logueado.
+- **48 tests de integración**, que corren las Server Actions y consultas reales contra PostgreSQL:
+  - **Alta:** normalización, `doctorId` falsificado, validación, DNI duplicado, DNI de un paciente inactivo, mismo DNI en otro médico, sin sesión.
+  - **Edición:** cambios normalizados, `searchText` sincronizado, DNI duplicado, paciente inactivo, ids inválidos, sin sesión.
+  - **Baja lógica:** baja y reactivación, el paciente pasa entre listados conservando sus datos, doble baja, sin sesión.
+  - **Búsqueda y filtros:** sin acentos, por DNI con puntos, varias palabras, homónimos, comodines, estado + búsqueda, orden en español (ICU), paginación sin repetidos ni faltantes, página fuera de rango.
+  - **Aislamiento entre médicos:** Ana intenta ver, listar, buscar, editar, dar de baja y reactivar pacientes de Bruno; la base queda idéntica. El chequeo de DNI duplicado no revela pacientes de otro médico.
+  - **Restricciones de la base:** un DNI por médico, y no se puede borrar un médico con pacientes.
+- **20 tests de componentes:**
+  - `PatientForm`: errores de validación (sin llamar al servidor), errores asociados al campo para lectores de pantalla, valores enviados, errores del servidor con el link "Ver paciente inactivo" y el foco en el campo, botón deshabilitado mientras guarda, valores iniciales al editar.
+  - `PatientSearch`: una sola navegación después del debounce, nada mientras se sigue escribiendo, estado conservado, búsqueda sin cambios real, Enter, limpiar, cambios desde afuera, nada después de salir de la página.
+  - `DeactivatePatientButton` y `ReactivatePatientButton`: confirmación, cancelar, "Deshacer" en el toast, errores del servidor.
+- **CI** (`.github/workflows/ci.yml`): en cada PR y push a `main` corre lint, typecheck, `test:all` y build, con un PostgreSQL 17 temporal con ICU `es-AR`.
+- **Tests:** 74 nuevos (285 en total: 217 unitarios, 20 de componentes, 48 de integración).
+- **Backlog:** se definió la US-13b (tests end-to-end con Playwright) para cubrir los recorridos completos en un navegador real.
+
+### Herramientas y para qué las usamos
+
+- **React Testing Library:** renderiza componentes y los consulta como lo haría una persona (`getByRole`, `getByLabelText`), no por su estructura interna.
+- **`@testing-library/user-event`:** simula interacciones reales (tipear, hacer clic), con los eventos intermedios que dispara un navegador.
+- **`@testing-library/jest-dom`:** matchers del DOM (`toBeInTheDocument`, `toHaveAccessibleDescription`, `toBeDisabled`).
+- **jsdom:** un DOM simulado en Node, para los tests de componentes.
+- **Fake timers de Vitest** (`vi.useFakeTimers`): el test adelanta el reloj en lugar de esperar los 300 ms del debounce.
+- **`projects`, `globalSetup` y `provide`/`inject` de Vitest:** configuración por tipo de test, preparación de la base una sola vez y paso de la URL a los tests.
+- **GitHub Actions** con un *service container* de PostgreSQL.
+
+### Decisiones
+
+- **Integración contra una base real, no contra mocks:** los tests unitarios verifican el filtro de Prisma que construimos; los de integración, que PostgreSQL responde lo esperado (acentos, collation ICU, restricciones únicas, aislamiento). Solo se simula lo que necesita un servidor Next.js corriendo: la sesión y `revalidatePath`.
+- **Base de test derivada y protegida:**
+  - Sin configuración extra: `medical_app_dev` → `medical_app_dev_test`.
+  - Los tests se niegan a usar una base cuyo nombre no termine en `_test`, porque vacían todas las tablas.
+- **Tablas vacías antes de cada test** (`TRUNCATE`) y archivos en serie (`fileParallelism: false`): cada test arma sus propios datos y no depende del seed ni del orden de ejecución. Cuesta unos segundos, a cambio de tests independientes.
+- **Las factories escriben directo en la base**, no a través del código bajo prueba, para que un bug de la app no se esconda detrás de los datos de prueba.
+- **Autorización escrita desde el atacante:** Ana conoce el id de un paciente de Bruno y lo prueba en todas las operaciones; se verifica la respuesta y que los datos de Bruno no cambiaron.
+- **`pnpm test` no incluye integración**, para que siga funcionando sin Docker; el CI corre `test:all`.
+- **`fireEvent` en el buscador, `user-event` en el resto:** `user-event` espera con timers reales después de cada interacción, y con el reloj falso los tests se colgaban. En el buscador lo que importa es el tiempo, y `fireEvent` es sincrónico.
+- **Aislamiento entre archivos de test (`isolate`):** Vitest sugiere desactivarlo para ganar unos 3 s, pero cada archivo define sus propios `vi.mock` y compartirlos haría que unos tests se contaminen con los mocks de otros.
+- **E2E en una historia aparte (US-13b):** Playwright implica navegadores, la app corriendo con una base sembrada y el login; mezclarlo acá agrandaba mucho la US.
+- **Mutation testing manual:** para confirmar que los tests detectan errores, se introdujeron 16 errores a propósito, uno por vez, y se corrió la suite completa. **Los 16 se detectaron:**
+
+  | Error introducido | Lo detectan |
+  | --- | --- |
+  | Sin `doctorId` al ver, listar, editar, dar de baja o reactivar | Unitarios + integración (aislamiento) |
+  | Alta que acepta el `doctorId` enviado por el navegador | Unitarios + integración |
+  | Editar un paciente inactivo; doble baja que pisa la fecha | Unitarios + integración |
+  | La edición no actualiza `searchText` | Unitarios + integración |
+  | DNI duplicado activo tratado como inactivo | Unitarios + integración |
+  | Validación de DNI permisiva | Unitarios + componentes + integración |
+  | Búsqueda sensible a acentos | 19 tests de las tres capas |
+  | Orden sin desempate por `id` | Solo unitarios (con pocos datos, PostgreSQL devolvió las filas en orden por casualidad) |
+  | Debounce que no cancela el timer anterior | Componentes |
+  | Botón de guardar que no se deshabilita | Componentes |
+  | Baja sin diálogo de confirmación | Componentes |
+
+  El caso del orden muestra por qué conviene tener varias capas: hay errores que no se manifiestan con pocos datos.
+- **Hueco pendiente de la US-11 cubierto:** la cancelación del diálogo de baja ahora tiene test automático.

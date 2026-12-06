@@ -14,7 +14,8 @@ Aplicación web multiusuario para que médicos gestionen a sus pacientes. Proyec
 - PostgreSQL 17 (Docker) + Prisma ORM 7
 - Better Auth (email y contraseña, sesiones en base de datos)
 - React Hook Form + Zod
-- Vitest
+- Vitest + React Testing Library
+- GitHub Actions (integración continua)
 - ESLint (`eslint-config-next`)
 - pnpm
 
@@ -93,7 +94,9 @@ Para verificar la conexión con la base: [http://localhost:3000/api/health](http
 | `pnpm start`     | Sirve la compilación de producción (requiere `pnpm build` previo). |
 | `pnpm lint`      | Analiza el código con ESLint.                                      |
 | `pnpm typecheck` | Genera los tipos de rutas de Next.js y valida TypeScript.          |
-| `pnpm test`      | Ejecuta los tests una vez (Vitest). `pnpm test:watch` los re-ejecuta al guardar. |
+| `pnpm test`      | Tests unitarios y de componentes (no necesitan la base). `pnpm test:watch` los re-ejecuta al guardar. |
+| `pnpm test:integration` | Tests de integración contra una base de PostgreSQL de test (necesita Docker). |
+| `pnpm test:all`  | Todos los tests: unitarios, de componentes y de integración. Es lo que corre el CI. |
 | `pnpm db:migrate`| Crea (si hay cambios en el schema) y aplica migraciones en desarrollo. |
 | `pnpm db:generate`| Regenera el cliente de Prisma a partir del schema.                 |
 | `pnpm db:seed`   | Crea los datos de prueba de desarrollo.                            |
@@ -126,22 +129,64 @@ src/
 ├── generated/prisma/  # Cliente de Prisma generado (no se versiona)
 ├── hooks/             # Hooks de React compartidos (p. ej., useIsMobile)
 ├── proxy.ts           # Redirección rápida al login si no hay cookie de sesión
-└── lib/
-    ├── auth.ts        # Configuración de Better Auth
-    ├── db.ts          # Instancia única de Prisma Client (solo servidor)
-    └── utils.ts       # Helper `cn` para combinar clases
+├── lib/
+│   ├── auth.ts        # Configuración de Better Auth
+│   ├── db.ts          # Instancia única de Prisma Client (solo servidor)
+│   └── utils.ts       # Helper `cn` para combinar clases
+└── test/              # Infraestructura de tests (no son tests en sí)
+    ├── setup-dom.ts   # Setup de los tests de componentes (jest-dom, cleanup)
+    └── integration/   # Base de test, sesión simulada y factories
 prisma/
 ├── schema.prisma      # Modelo de datos
 ├── migrations/        # Historial versionado de cambios en la base
 └── seed.ts            # Datos de prueba de desarrollo
 public/                # Archivos estáticos
+.github/workflows/     # CI: lint, tipos, tests y build en cada PR
 components.json        # Configuración de shadcn/ui
 docker-compose.yml     # PostgreSQL local
 prisma7.config.ts      # Configuración del CLI de Prisma (lee DATABASE_URL)
 vitest.config.mts      # Configuración de los tests
 ```
 
-Los tests viven junto al código que prueban (`*.test.ts`).
+## Tests
+
+Los tests viven junto al código que prueban. El tipo de test se distingue por el nombre del archivo:
+
+| Tipo | Archivos | Qué prueba | Entorno |
+| --- | --- | --- | --- |
+| **Unitarios** | `*.test.ts` | Funciones y módulos aislados: esquemas, normalización, repositorio y actions con la base mockeada. | Node |
+| **Componentes** | `*.test.tsx` | Lo que ve y hace el médico en un componente: formulario, buscador, diálogo de baja. Con [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/). | jsdom (navegador simulado) |
+| **Integración** | `*.integration.test.ts` | Server Actions y consultas reales contra PostgreSQL: alta, edición, baja, búsqueda, filtros, paginación y **aislamiento entre médicos**. | Node + base de test |
+
+```bash
+pnpm test               # unitarios + componentes (rápidos, sin Docker)
+pnpm test:integration   # integración (requiere `docker compose up -d`)
+pnpm test:all           # todo
+pnpm test:watch         # unitarios + componentes, re-ejecuta al guardar
+pnpm vitest run src/features/patients/search.test.ts   # un solo archivo
+```
+
+### Base de datos de test
+
+Los tests de integración **no usan la base de desarrollo**:
+
+- Usan una base separada en el mismo contenedor: el nombre de `DATABASE_URL` más `_test` (por ejemplo, `medical_app_dev_test`). No hace falta configurar nada.
+- La primera corrida la crea y le aplica las migraciones; las siguientes solo aplican las migraciones nuevas.
+- **Cada test empieza con las tablas vacías** y crea sus propios datos ficticios con las *factories* de `src/test/integration/factories.ts`. Así los tests no dependen del seed ni del orden en que corren.
+- Para usar otra base, definí `TEST_DATABASE_URL`. Por seguridad, los tests se niegan a correr si el nombre de la base no termina en `_test`.
+
+Lo único simulado es la sesión: `signInAs(doctor)` (de `src/test/integration/session.ts`) define qué médico "está logueado". El login en sí se prueba en los tests de `features/auth`.
+
+### Cómo escribir un test
+
+- **Comportamiento, no implementación.** En componentes, buscá elementos como los encuentra una persona (`getByRole`, `getByLabelText`), no por clases CSS. En integración, verificá el resultado en la base, no qué funciones se llamaron.
+- **Autorización desde el atacante.** Para cada operación nueva sobre pacientes, agregá a `access-control.integration.test.ts` el caso "Ana intenta hacerlo sobre un paciente de Bruno".
+- **Un bug, un test.** Antes de arreglar un bug, escribí el test que lo reproduce y falla.
+- **Solo datos ficticios.** Nunca uses datos de pacientes reales en tests ni en fixtures.
+
+### Integración continua
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre `lint`, `typecheck`, `test:all` y `build` en cada pull request y en cada push a `main`, con un PostgreSQL temporal configurado como el local. Un check en rojo en el PR indica que algo dejó de funcionar.
 
 ## Rutas privadas y autorización
 
